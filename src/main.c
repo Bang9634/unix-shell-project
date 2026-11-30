@@ -12,7 +12,7 @@ int main(void)
 
     /* Leave unread script input available to commands that read stdin. */
     setvbuf(stdin, NULL, _IONBF, 0);
-    while (1) {
+    while (!shell.exit_requested) {
         if (shell.interactive) {
             fputs("shell> ", stdout);
             fflush(stdout);
