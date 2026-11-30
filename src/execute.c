@@ -56,11 +56,11 @@ restore_terminal:
     return result;
 }
 
-static int run_command(struct shell *shell, int argc, char **argv, int background)
+static int run_command(struct shell *shell, const struct invocation *invocation, int background)
 {
-    const struct shell_command *command = find_command(argv[0]);
+    const struct shell_command *command = find_command(invocation->argv[0]);
     if (!background && command && command->in_parent)
-        return command->run(shell, argc, argv);
+        return run_parent_command(shell, command, invocation);
 
     int grouped = background || shell->interactive;
     struct job *job = grouped ? allocate_job() : NULL;
@@ -108,7 +108,9 @@ static int run_command(struct shell *shell, int argc, char **argv, int backgroun
             if (fd != STDIN_FILENO)
                 close(fd);
         }
-        int status = run_child(shell, argc, argv);
+        if (apply_redirections(invocation) < 0)
+            _exit(1);
+        int status = run_child(shell, invocation->argc, invocation->argv);
         if (fflush(stdout) == EOF && status == 0)
             status = 1;
         _exit(status);
@@ -149,23 +151,42 @@ int run_line(struct shell *shell, const struct command_line *line)
         fprintf(stderr, "simplesh: missing command before &\n");
         return 2;
     }
-    char **argv = calloc(count + 1, sizeof(*argv));
-    if (!argv) {
+    struct invocation invocation = {
+        .argv = calloc(count + 1, sizeof(char *)),
+        .redirects = calloc(count, sizeof(struct redirection))
+    };
+    int status = 1;
+    if (!invocation.argv || !invocation.redirects) {
         perror("simplesh: calloc");
-        return 1;
+        goto done;
     }
 
-    int status = 2;
+    status = 2;
     for (size_t i = 0; i < count; ++i) {
-        if (line->tokens[i].kind != WORD) {
+        const struct token *token = &line->tokens[i];
+        if (token->kind == WORD) {
+            invocation.argv[invocation.argc++] = token->word;
+        } else if (token->kind == INPUT || token->kind == OUTPUT) {
+            if (++i == count || line->tokens[i].kind != WORD) {
+                fprintf(stderr, "simplesh: expected a filename after redirection\n");
+                goto done;
+            }
+            invocation.redirects[invocation.redirect_count++] = (struct redirection) {
+                .kind = token->kind, .path = line->tokens[i].word
+            };
+        } else {
             fprintf(stderr, "simplesh: unexpected operator\n");
             goto done;
         }
-        argv[i] = line->tokens[i].word;
     }
-    status = run_command(shell, (int)count, argv, background);
+    if (invocation.argc == 0) {
+        fprintf(stderr, "simplesh: missing command\n");
+        goto done;
+    }
+    status = run_command(shell, &invocation, background);
 
 done:
-    free(argv);
+    free(invocation.redirects);
+    free(invocation.argv);
     return status;
 }
