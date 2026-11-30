@@ -85,7 +85,7 @@ int shell_init(struct shell *shell)
 
 int reset_child_signals(const struct shell *shell)
 {
-    if (set_handler(SIGCHLD, SIG_DFL) < 0)
+    if (set_handler(SIGCHLD, SIG_DFL) < 0 || set_handler(SIGPIPE, SIG_DFL) < 0)
         return -1;
     if (shell->interactive) {
         for (size_t i = 0; i < sizeof(terminal_signals) / sizeof(*terminal_signals); ++i)
@@ -111,7 +111,7 @@ void remember_job(struct shell *shell, struct job *job, pid_t group, size_t rema
     shell->jobs = job;
 }
 
-static void reap_jobs(struct shell *shell)
+void reap_jobs(struct shell *shell)
 {
     struct job **link = &shell->jobs;
     while (*link) {
