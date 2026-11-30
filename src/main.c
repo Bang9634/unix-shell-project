@@ -1,5 +1,6 @@
 #include "shell.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -10,16 +11,18 @@ int main(void)
     char *input = NULL;
     size_t capacity = 0;
 
-    /* Leave unread script input available to commands that read stdin. */
-    setvbuf(stdin, NULL, _IONBF, 0);
+    if (shell_init(&shell) < 0) {
+        perror("simplesh: initialize");
+        return 1;
+    }
     while (!shell.exit_requested) {
         if (shell.interactive) {
             fputs("shell> ", stdout);
             fflush(stdout);
         }
-        if (getline(&input, &capacity, stdin) < 0) {
-            if (ferror(stdin)) {
-                perror("simplesh: getline");
+        if (read_shell_line(&shell, &input, &capacity) < 0) {
+            if (errno) {
+                perror("simplesh: read");
                 shell.last_status = 1;
             }
             break;
@@ -35,6 +38,7 @@ int main(void)
         }
         free_command_line(&line);
     }
+    shell_cleanup(&shell);
     free(input);
     return shell.last_status;
 }
