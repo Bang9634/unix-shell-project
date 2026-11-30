@@ -11,16 +11,21 @@
 static int ln_command(struct shell *shell, int argc, char **argv)
 {
     (void)shell;
+    int symbolic = 0;
     int opt;
-    while ((opt = getopt(argc, argv, "")) != -1)
-        return 2;
+    while ((opt = getopt(argc, argv, "s")) != -1) {
+        if (opt != 's')
+            return 2;
+        symbolic = 1;
+    }
     if (argc - optind != 2) {
-        fprintf(stderr, "usage: ln SOURCE DESTINATION\n");
+        fprintf(stderr, "usage: ln [-s] SOURCE DESTINATION\n");
         return 2;
     }
     const char *source = argv[optind];
     const char *target = argv[optind + 1];
-    int result = linkat(AT_FDCWD, source, AT_FDCWD, target, 0);
+    int result = symbolic ? symlink(source, target)
+                          : linkat(AT_FDCWD, source, AT_FDCWD, target, 0);
     if (result < 0) {
         fprintf(stderr, "ln: %s -> %s: %s\n", target, source, strerror(errno));
         return 1;
