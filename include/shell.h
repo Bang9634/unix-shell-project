@@ -36,6 +36,21 @@ struct command_line {
     char *storage;
 };
 
+struct redirection {
+    enum token_kind kind;
+    const char *path;
+};
+
+struct invocation {
+    int argc;
+    char **argv;
+    struct redirection *redirects;
+    size_t redirect_count;
+};
+
+int apply_redirections(const struct invocation *invocation);
+int run_parent_command(struct shell *shell, const struct shell_command *command,
+                       const struct invocation *invocation);
 const char *tokenize(const char *input, struct command_line *line);
 void free_command_line(struct command_line *line);
 int shell_init(struct shell *shell);
