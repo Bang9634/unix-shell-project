@@ -39,8 +39,8 @@ static int rmdir_command(struct shell *shell, int argc, char **argv)
             return 2;
         parents = 1;
     }
-    if (argc - optind != 1) {
-        fprintf(stderr, "usage: rmdir [-p] DIRECTORY\n");
+    if (optind == argc) {
+        fprintf(stderr, "usage: rmdir [-p] DIRECTORY ...\n");
         return 2;
     }
 
