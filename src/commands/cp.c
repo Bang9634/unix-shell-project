@@ -8,6 +8,21 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static char *copy_destination(const char *directory, const char *source)
+{
+    const char *name = strrchr(source, '/');
+    name = name ? name + 1 : source;
+    if (!*name) {
+        errno = EISDIR;
+        return NULL;
+    }
+    size_t size = strlen(directory) + strlen(name) + 2;
+    char *path = malloc(size);
+    if (path)
+        snprintf(path, size, "%s/%s", directory, name);
+    return path;
+}
+
 static int copy_data(int input, int output)
 {
     char buffer[16384];
@@ -74,17 +89,37 @@ static int cp_command(struct shell *shell, int argc, char **argv)
     int opt;
     while ((opt = getopt(argc, argv, "")) != -1)
         return 2;
-    if (argc - optind != 2) {
-        fprintf(stderr, "usage: cp SOURCE DESTINATION\n");
+
+    int operands = argc - optind;
+    if (operands < 2) {
+        fprintf(stderr, "usage: cp SOURCE ... DESTINATION\n");
         return 2;
     }
-    const char *source = argv[optind];
-    const char *destination = argv[optind + 1];
-    if (copy_file(source, destination) < 0) {
-        fprintf(stderr, "cp: %s -> %s: %s\n", source, destination, strerror(errno));
+
+    const char *destination = argv[argc - 1];
+    struct stat st;
+    int directory = stat(destination, &st) == 0 && S_ISDIR(st.st_mode);
+    if (operands > 2 && !directory) {
+        fprintf(stderr, "cp: %s: target must be a directory\n", destination);
         return 1;
     }
-    return 0;
+
+    int status = 0;
+    for (int i = optind; i < argc - 1; ++i) {
+        char *target = directory ? copy_destination(destination, argv[i]) : NULL;
+        if (directory && !target) {
+            fprintf(stderr, "cp: %s: %s\n", argv[i], strerror(errno));
+            status = 1;
+            continue;
+        }
+        const char *path = target ? target : destination;
+        if (copy_file(argv[i], path) < 0) {
+            fprintf(stderr, "cp: %s -> %s: %s\n", argv[i], path, strerror(errno));
+            status = 1;
+        }
+        free(target);
+    }
+    return status;
 }
 
 const struct shell_command cmd_cp = { "cp", cp_command, 0 };
