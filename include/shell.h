@@ -11,6 +11,7 @@ struct shell {
     int interactive;
     int last_status;
     int exit_requested;
+    pid_t group;
     sigset_t original_mask;
     sigset_t input_mask;
     struct job *jobs;
@@ -41,8 +42,8 @@ int shell_init(struct shell *shell);
 void shell_cleanup(struct shell *shell);
 ssize_t read_shell_line(struct shell *shell, char **buffer, size_t *capacity);
 struct job *allocate_job(void);
-void remember_job(struct shell *shell, struct job *job, pid_t group, size_t remaining);
-int restore_child_mask(const struct shell *shell);
+void remember_job(struct shell *shell, struct job *job, pid_t group, size_t remaining, int stopped);
+int reset_child_signals(const struct shell *shell);
 int run_line(struct shell *shell, const struct command_line *line);
 const struct shell_command *find_command(const char *name);
 int run_child(struct shell *shell, int argc, char **argv);

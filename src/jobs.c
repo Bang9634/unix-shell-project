@@ -10,31 +10,90 @@
 struct job {
     pid_t group;
     size_t remaining;
+    int stopped;
     struct job *next;
 };
+
+static volatile sig_atomic_t interrupted;
 
 static void child_changed(int signo)
 {
     (void)signo;
 }
 
+static void interrupt_input(int signo)
+{
+    (void)signo;
+    interrupted = 1;
+}
+
+static int set_handler(int signo, void (*handler)(int))
+{
+    struct sigaction action = { .sa_handler = handler };
+    sigemptyset(&action.sa_mask);
+    return sigaction(signo, &action, NULL);
+}
+
+static const int terminal_signals[] = { SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU };
+
+static int setup_terminal(struct shell *shell)
+{
+    if (set_handler(SIGTTIN, SIG_DFL) < 0)
+        return -1;
+
+    pid_t group = getpgrp();
+    pid_t foreground;
+    while ((foreground = tcgetpgrp(STDIN_FILENO)) != group) {
+        if (foreground < 0 || kill(-group, SIGTTIN) < 0)
+            return -1;
+        group = getpgrp();
+    }
+
+    for (size_t i = 0; i < sizeof(terminal_signals) / sizeof(*terminal_signals); ++i)
+        if (set_handler(terminal_signals[i], SIG_IGN) < 0)
+            return -1;
+    if (set_handler(SIGINT, interrupt_input) < 0)
+        return -1;
+
+    shell->group = getpid();
+    if (group != shell->group && setpgid(0, shell->group) < 0)
+        return -1;
+    return tcsetpgrp(STDIN_FILENO, shell->group);
+}
+
 int shell_init(struct shell *shell)
 {
+    if (shell->interactive && tcgetpgrp(STDIN_FILENO) < 0 && errno == ENOTTY)
+        shell->interactive = 0;
+    if (shell->interactive && setup_terminal(shell) < 0)
+        return -1;
+
     sigset_t blocked;
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGCHLD);
+    if (shell->interactive)
+        sigaddset(&blocked, SIGINT);
     if (sigprocmask(SIG_BLOCK, &blocked, &shell->original_mask) < 0)
         return -1;
     shell->input_mask = shell->original_mask;
     sigdelset(&shell->input_mask, SIGCHLD);
+    if (shell->interactive)
+        sigdelset(&shell->input_mask, SIGINT);
 
-    struct sigaction action = { .sa_handler = child_changed, .sa_flags = SA_NOCLDSTOP };
-    sigemptyset(&action.sa_mask);
-    return sigaction(SIGCHLD, &action, NULL);
+    return set_handler(SIGCHLD, child_changed);
 }
 
-int restore_child_mask(const struct shell *shell)
+int reset_child_signals(const struct shell *shell)
 {
+    if (set_handler(SIGCHLD, SIG_DFL) < 0)
+        return -1;
+    if (shell->interactive) {
+        for (size_t i = 0; i < sizeof(terminal_signals) / sizeof(*terminal_signals); ++i)
+            if (set_handler(terminal_signals[i], SIG_DFL) < 0)
+                return -1;
+        if (set_handler(SIGINT, SIG_DFL) < 0)
+            return -1;
+    }
     return sigprocmask(SIG_SETMASK, &shell->input_mask, NULL);
 }
 
@@ -43,10 +102,11 @@ struct job *allocate_job(void)
     return malloc(sizeof(struct job));
 }
 
-void remember_job(struct shell *shell, struct job *job, pid_t group, size_t remaining)
+void remember_job(struct shell *shell, struct job *job, pid_t group, size_t remaining, int stopped)
 {
     job->group = group;
     job->remaining = remaining;
+    job->stopped = stopped;
     job->next = shell->jobs;
     shell->jobs = job;
 }
@@ -57,10 +117,16 @@ static void reap_jobs(struct shell *shell)
     while (*link) {
         struct job *job = *link;
         while (job->remaining) {
-            pid_t pid = waitpid(-job->group, NULL, WNOHANG);
-            if (pid > 0)
-                --job->remaining;
-            else if (pid < 0 && errno == ECHILD)
+            int status;
+            pid_t pid = waitpid(-job->group, &status, WNOHANG | WUNTRACED | WCONTINUED);
+            if (pid > 0) {
+                if (WIFSTOPPED(status))
+                    job->stopped = 1;
+                else if (WIFCONTINUED(status))
+                    job->stopped = 0;
+                else
+                    --job->remaining;
+            } else if (pid < 0 && errno == ECHILD)
                 job->remaining = 0;
             else
                 break;
@@ -80,6 +146,10 @@ void shell_cleanup(struct shell *shell)
     while (shell->jobs) {
         struct job *job = shell->jobs;
         shell->jobs = job->next;
+        if (job->stopped) {
+            (void)kill(-job->group, SIGHUP);
+            (void)kill(-job->group, SIGCONT);
+        }
         free(job);
     }
 }
@@ -89,6 +159,11 @@ ssize_t read_shell_line(struct shell *shell, char **buffer, size_t *capacity)
     size_t length = 0;
     while (1) {
         reap_jobs(shell);
+        if (interrupted) {
+            interrupted = 0;
+            errno = EINTR;
+            return -1;
+        }
         fd_set fd;
         FD_ZERO(&fd);
         FD_SET(STDIN_FILENO, &fd);
@@ -98,6 +173,8 @@ ssize_t read_shell_line(struct shell *shell, char **buffer, size_t *capacity)
             return -1;
         }
 
+        if (interrupted)
+            continue;
         char ch;
         ssize_t result = read(STDIN_FILENO, &ch, 1);
         if (result < 0) {
