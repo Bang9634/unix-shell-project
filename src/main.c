@@ -21,6 +21,11 @@ int main(void)
             fflush(stdout);
         }
         if (read_shell_line(&shell, &input, &capacity) < 0) {
+            if (errno == EINTR) {
+                fputc('\n', stdout);
+                shell.last_status = 130;
+                continue;
+            }
             if (errno) {
                 perror("simplesh: read");
                 shell.last_status = 1;
