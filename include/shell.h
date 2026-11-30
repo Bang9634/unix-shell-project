@@ -6,6 +6,7 @@
 struct shell {
     int interactive;
     int last_status;
+    int exit_requested;
 };
 
 struct shell_command {
