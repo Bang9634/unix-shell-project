@@ -55,6 +55,7 @@ const char *tokenize(const char *input, struct command_line *line);
 void free_command_line(struct command_line *line);
 int shell_init(struct shell *shell);
 void shell_cleanup(struct shell *shell);
+void reap_jobs(struct shell *shell);
 ssize_t read_shell_line(struct shell *shell, char **buffer, size_t *capacity);
 struct job *allocate_job(void);
 void remember_job(struct shell *shell, struct job *job, pid_t group, size_t remaining, int stopped);
