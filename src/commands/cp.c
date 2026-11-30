@@ -46,7 +46,7 @@ static int copy_data(int input, int output)
     }
 }
 
-static int copy_file(const char *source, const char *destination)
+static int copy_file(const char *source, const char *destination, int preserve)
 {
     int input = open(source, O_RDONLY | O_NONBLOCK);
     int output = -1;
@@ -68,6 +68,11 @@ static int copy_file(const char *source, const char *destination)
     }
     if (ftruncate(output, 0) < 0 || copy_data(input, output) < 0)
         goto failure;
+    if (preserve) {
+        struct timespec times[2] = { from.st_atim, from.st_mtim };
+        if (fchmod(output, from.st_mode & 0777) < 0 || futimens(output, times) < 0)
+            goto failure;
+    }
     close(input);
     return close(output);
 
@@ -86,13 +91,17 @@ failure:
 static int cp_command(struct shell *shell, int argc, char **argv)
 {
     (void)shell;
+    int preserve = 0;
     int opt;
-    while ((opt = getopt(argc, argv, "")) != -1)
-        return 2;
+    while ((opt = getopt(argc, argv, "p")) != -1) {
+        if (opt != 'p')
+            return 2;
+        preserve = 1;
+    }
 
     int operands = argc - optind;
     if (operands < 2) {
-        fprintf(stderr, "usage: cp SOURCE ... DESTINATION\n");
+        fprintf(stderr, "usage: cp [-p] SOURCE ... DESTINATION\n");
         return 2;
     }
 
@@ -113,7 +122,7 @@ static int cp_command(struct shell *shell, int argc, char **argv)
             continue;
         }
         const char *path = target ? target : destination;
-        if (copy_file(argv[i], path) < 0) {
+        if (copy_file(argv[i], path, preserve) < 0) {
             fprintf(stderr, "cp: %s -> %s: %s\n", argv[i], path, strerror(errno));
             status = 1;
         }
